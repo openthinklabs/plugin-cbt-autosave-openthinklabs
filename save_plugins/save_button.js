@@ -9,7 +9,9 @@ export default pluginFactory({
 
   init: function init() {
     var self = this;
+    var testRunner = this.getTestRunner();
     var areaBroker = this.getAreaBroker();
+    var isSaving = false;
 
     this.button = areaBroker.getToolbox().createEntry({
       control: "saveQuestion",
@@ -20,18 +22,39 @@ export default pluginFactory({
 
     this.button.on("click", function (e) {
       e.preventDefault();
-      let testData = self.getTestRunner().getTestContext();
-      self.getTestRunner().jump(testData["itemPosition"]);
+
+      if (isSaving || !self.getState("enabled") || self.button.is("disabled")) {
+        return;
+      }
+
+      var testData = testRunner.getTestContext();
+      if (
+        !testData ||
+        typeof testData["itemPosition"] === "undefined" ||
+        !testRunner.getItemState(testData.itemIdentifier, "ready")
+      ) {
+        return;
+      }
+
+      isSaving = true;
+      self.disable();
+      testRunner.trigger("disablenav disabletools");
+      testRunner.jump(testData["itemPosition"], "item");
     });
 
-    this.getTestRunner()
+    this.disable();
+    this.hide();
+
+    testRunner
       .on("enabletools renderitem", function () {
-        var testContext = self.getTestRunner().getTestContext();
+        isSaving = false;
+
+        var testContext = testRunner.getTestContext();
         var testPartId = testContext.testPartId;
         var sectionId = testContext.sectionId;
         var itemIdentifier = testContext.itemIdentifier;
 
-        var testMap = self.getTestRunner().getTestMap();
+        var testMap = testRunner.getTestMap();
         var categories =
           testMap.parts[testPartId].sections[sectionId].items[itemIdentifier]
             .categories;
@@ -44,16 +67,20 @@ export default pluginFactory({
           self.hide();
         }
       })
-      .on("disable tools unloaditem", function () {
+      .on("disabletools unloaditem move skip next previous", function () {
+        isSaving = true;
         self.disable();
         self.hide();
+      })
+      .on("resumeitem error", function () {
+        isSaving = false;
       });
   },
 
   render: function render() {},
 
   destroy: function destroy() {
-    if (this.button && this.button.length) {
+    if (this.button && typeof this.button.off === "function") {
       this.button.off("click");
     }
   },
