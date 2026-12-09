@@ -11,6 +11,18 @@ export default pluginFactory({
     var self = this;
     var areaBroker = this.getAreaBroker();
 
+    this.timer = null;
+    this.endTime = null;
+
+    var clearTimer = function clearTimer() {
+      if (self.timer) {
+        window.clearInterval(self.timer);
+        self.timer = null;
+      }
+    };
+
+    this.clearTimer = clearTimer;
+
     this.button = areaBroker.getToolbox().createEntry({
       control: "autoSave",
       text: __('Auto Save'),
@@ -20,7 +32,9 @@ export default pluginFactory({
 
     //this.getTestRunner().on('loaditem', function(){
     this.getTestRunner()
-      .on("enabletools loaditem renderitem", function () {
+      .on("enabletools loaditem", function () {
+        clearTimer();
+
         if (document.querySelector(".qti-extendedTextInteraction")) {
           var testContext = self.getTestRunner().getTestContext();
           var testPartId = testContext.testPartId;
@@ -32,7 +46,7 @@ export default pluginFactory({
             testMap.parts[testPartId].sections[sectionId].items[itemIdentifier]
               .categories;
 
-          window.endTime = new Date().getTime() + 300000; //autosave every 5 minutes
+          self.endTime = new Date().getTime() + 300000; //autosave every 5 minutes
 
           //if(categories.includes('autoSave')){
 
@@ -40,38 +54,54 @@ export default pluginFactory({
           if($('[data-control=skip]').length) {
             $('[data-control=skip]').remove();
           }
-          
+
           self.show();
 
-          window.timer = setInterval(function () {
+          var updateCountdown = function updateCountdown() {
             var now = new Date().getTime();
-            var distance = window.endTime - now;
+            var distance = self.endTime - now;
+            var el = document.querySelector('li[data-control="autoSave"]');
 
-            var minutes = Math.floor(
-              (distance % (1000 * 60 * 60)) / (1000 * 60)
-            );
+            if (distance <= 0) {
+              clearTimer();
+
+              var testRunner = self.getTestRunner();
+              var currentContext = testRunner.getTestContext();
+              if (
+                !currentContext ||
+                typeof currentContext["itemPosition"] === "undefined" ||
+                !testRunner.getItemState(currentContext.itemIdentifier, "ready")
+              ) {
+                return;
+              }
+
+              if (el) {
+                el.innerHTML = __('Autosaving..');
+              }
+
+              self.disable();
+              testRunner.trigger("disablenav disabletools");
+              testRunner.jump(currentContext["itemPosition"], "item");
+              return;
+            }
+
+            var minutes = Math.floor(distance / (1000 * 60));
             var seconds = Math.floor((distance % (1000 * 60)) / 1000);
 
-            if(document.querySelector('li[data-control="autoSave"]')) {
-              document.querySelector('li[data-control="autoSave"]').innerHTML =
-              __('Autosave in') + " " + minutes + "m " + seconds + "s";
-
-              if (distance == 0) {
-                document.querySelector('li[data-control="autoSave"]').innerHTML =
-                __('Autosaving..');
-                window.clearInterval(window.timer);
-                self
-                  .getTestRunner()
-                  .jump(self.getTestRunner().getTestContext()["itemPosition"]);
-              }
+            if (el) {
+              el.innerHTML =
+                __('Autosave in') + " " + minutes + "m " + seconds + "s";
             }
-          });
+          };
+
+          updateCountdown();
+          self.timer = window.setInterval(updateCountdown, 1000);
         } else {
           self.hide();
         }
       })
-      .on("unloaditem unrenderitem move skip next previous jump", function () {
-        window.clearInterval(window.timer);
+      .on("disabletools unloaditem unrenderitem move skip next previous jump", function () {
+        clearTimer();
         self.disable();
       });
   },
@@ -79,7 +109,10 @@ export default pluginFactory({
   render: function render() {},
 
   destroy: function destroy() {
-    if (this.button && this.button.length) {
+    if (this.clearTimer) {
+      this.clearTimer();
+    }
+    if (this.button && typeof this.button.off === "function") {
       this.button.off("click");
     }
   },
